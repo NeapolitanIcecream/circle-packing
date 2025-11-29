@@ -45,7 +45,7 @@ If any of these checks fail, the evaluation will raise an error instead of retur
 ## Evaluation (`evaluate.py`)
 
 The file [`evaluate.py`](evaluate.py) implements an **evaluation plugin** compatible with
-`app.core.worker.evaluator.Evaluator`.
+`loreley.core.worker.evaluator.Evaluator`.
 
 At a high level the plugin will:
 
@@ -71,7 +71,7 @@ consistent with the rest of the Loreley codebase.
 
 To use this example with Loreley's worker evaluator, point the evaluator to this directory and plugin:
 
-1. Make sure your worker process runs from the repository root (the directory that contains `app/` and `examples/`).
+1. Make sure your worker process runs from the repository root (the directory that contains `loreley/` and `examples/`).
 2. Configure the following environment variables:
 
    - `WORKER_EVALUATOR_PYTHON_PATHS=/path/to/your/loreley/examples/circle-packing`

@@ -9,7 +9,7 @@ from rich.console import Console
 from rich.table import Table
 
 if TYPE_CHECKING:
-    from app.core.worker.evaluator import EvaluationContext
+    from loreley.core.worker.evaluator import EvaluationContext
 
 
 log = logger.bind(module="examples.circle_packing.evaluate")
@@ -249,13 +249,13 @@ def _main() -> None:
 
     repo_root = Path(__file__).resolve().parents[2]
 
-    # Ensure that the repository root (which contains the `app` package) is on sys.path
-    # so that `from app.core.worker.evaluator import EvaluationContext` works even when
+    # Ensure that the repository root (which contains the `loreley` package) is on sys.path
+    # so that `from loreley.core.worker.evaluator import EvaluationContext` works even when
     # this file is executed directly via `python examples/circle-packing/evaluate.py`.
     if str(repo_root) not in sys.path:
         sys.path.insert(0, str(repo_root))
 
-    from app.core.worker.evaluator import EvaluationContext
+    from loreley.core.worker.evaluator import EvaluationContext
 
     context = EvaluationContext(worktree=repo_root)
     result = plugin(context)

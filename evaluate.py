@@ -245,9 +245,18 @@ def _print_result_human_readable(result: Mapping[str, Any]) -> None:
 
 def _main() -> None:
     """Local entrypoint to evaluate the current solution without running the worker."""
-    from app.core.worker.evaluator import EvaluationContext
+    import sys
 
     repo_root = Path(__file__).resolve().parents[2]
+
+    # Ensure that the repository root (which contains the `app` package) is on sys.path
+    # so that `from app.core.worker.evaluator import EvaluationContext` works even when
+    # this file is executed directly via `python examples/circle-packing/evaluate.py`.
+    if str(repo_root) not in sys.path:
+        sys.path.insert(0, str(repo_root))
+
+    from app.core.worker.evaluator import EvaluationContext
+
     context = EvaluationContext(worktree=repo_root)
     result = plugin(context)
     _print_result_human_readable(result)

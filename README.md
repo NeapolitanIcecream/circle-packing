@@ -49,7 +49,7 @@ The file [`evaluate.py`](evaluate.py) implements an **evaluation plugin** compat
 
 At a high level the plugin will:
 
-1. Locate `examples/circle-packing/solution.py` inside the evaluated git worktree.
+1. Locate `solution.py` at the root of the evaluated git worktree.
 2. Load the `pack_circles()` function directly from that file using `importlib`.
 3. Call `pack_circles()` to obtain the list of circles.
 4. Perform the geometric validity checks described above.
@@ -71,13 +71,12 @@ consistent with the rest of the Loreley codebase.
 
 To use this example with Loreley's worker evaluator, point the evaluator to this directory and plugin:
 
-1. Make sure your worker process runs from the repository root (the directory that contains `loreley/` and `examples/`).
+1. Ensure your Loreley project root (the directory that contains `loreley/` and `examples/`)
+   is importable (e.g. by running under `uv` from the project root).
 2. Configure the following environment variables:
 
-   - `WORKER_EVALUATOR_PYTHON_PATHS=/path/to/your/loreley/examples/circle-packing`
+   - `WORKER_EVALUATOR_PYTHON_PATHS=["/absolute/path/to/your/loreley/examples/circle-packing"]`
    - `WORKER_EVALUATOR_PLUGIN=evaluate:plugin`
-
-   You can set multiple search paths in `WORKER_EVALUATOR_PYTHON_PATHS` by separating them with your OS-specific path separator (e.g. `:` on Unix).
 
 3. Start the worker as usual, for example:
 
@@ -85,20 +84,22 @@ To use this example with Loreley's worker evaluator, point the evaluator to this
    uv run python script/run_worker.py
    ```
 
-Whenever Loreley schedules a job whose worktree contains a `solution.py` in this directory, the
+Whenever Loreley schedules a job whose worktree contains a `solution.py` at its repository root, the
 evaluator will load it and compute circle-packing metrics that MAP-Elites can optimise.
 
 ---
 
 ## Local quick test
 
-You can also run the evaluator directly from this directory without starting the full worker:
+You can also run the evaluator directly from this directory (within the Loreley project) without
+starting the full worker:
 
 ```bash
 uv run python examples/circle-packing/evaluate.py
 ```
 
-This will treat the repository root as the worktree, load the current `solution.py`, and print a
+This will treat the circle-packing example directory as the worktree root, load the current
+`solution.py`, and print a
 summary of the computed metrics to the console using Rich formatting.
 
 

@@ -25,22 +25,18 @@ def _load_pack_circles(worktree: Path) -> Any:
     """
     Dynamically load the pack_circles function from the candidate worktree.
 
-    The expected location is:
-        <worktree>/examples/circle-packing/solution.py
+    The expected location in the new layout is:
+        <worktree>/solution.py
     """
     import importlib.util
     import types
 
-    solution_path = (
-        Path(worktree)
-        / "examples"
-        / "circle-packing"
-        / "solution.py"
-    )
+    worktree_path = Path(worktree).expanduser().resolve()
+    solution_path = worktree_path / "solution.py"
     if not solution_path.is_file():
         raise FileNotFoundError(
             f"Could not find solution.py at {solution_path!s}. "
-            "Ensure your candidate worktree contains the circle-packing example.",
+            "Ensure your candidate worktree is a circle-packing repository with solution.py at its root.",
         )
 
     spec = importlib.util.spec_from_file_location(
@@ -247,17 +243,20 @@ def _main() -> None:
     """Local entrypoint to evaluate the current solution without running the worker."""
     import sys
 
-    repo_root = Path(__file__).resolve().parents[2]
+    here = Path(__file__).resolve()
+    example_root = here.parent
+    project_root = example_root.parents[1]
 
-    # Ensure that the repository root (which contains the `loreley` package) is on sys.path
-    # so that `from loreley.core.worker.evaluator import EvaluationContext` works even when
-    # this file is executed directly via `python examples/circle-packing/evaluate.py`.
-    if str(repo_root) not in sys.path:
-        sys.path.insert(0, str(repo_root))
+    # Ensure that the Loreley project root (which contains the `loreley` package)
+    # is on sys.path so that `from loreley.core.worker.evaluator import EvaluationContext`
+    # works even when this file is executed directly via
+    # `python examples/circle-packing/evaluate.py`.
+    if str(project_root) not in sys.path:
+        sys.path.insert(0, str(project_root))
 
     from loreley.core.worker.evaluator import EvaluationContext
 
-    context = EvaluationContext(worktree=repo_root)
+    context = EvaluationContext(worktree=example_root)
     result = plugin(context)
     _print_result_human_readable(result)
 

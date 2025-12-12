@@ -18,6 +18,16 @@ def _sum_radii(circles: Sequence[Tuple[float, float, float]]) -> float:
     return sum(r for _, _, r in circles)
 
 
+def _signature(circles: Sequence[Tuple[float, float, float]], digits: int = 4) -> Tuple[Tuple[float, float, float], ...]:
+    """
+    Deterministic hashable signature for layouts to avoid re-evaluating duplicates.
+    """
+    ordered = sorted(
+        (round(x, digits), round(y, digits), round(r, digits)) for x, y, r in circles
+    )
+    return tuple(ordered)
+
+
 def _valid(circles: Sequence[Tuple[float, float, float]]) -> bool:
     for x, y, r in circles:
         if r <= 0 or x - r < 0 or x + r > 1 or y - r < 0 or y + r > 1:
@@ -198,8 +208,8 @@ def _inflate_existing(circles: List[Tuple[float, float, float]]) -> None:
         limit = _max_feasible_radius(x, y, circles[:idx] + circles[idx + 1 :])
         if limit <= r:
             continue
-        # Move halfway to limit to stay stable.
-        target = r + 0.5 * (limit - r)
+        # Move most of the way to limit to accelerate packing.
+        target = r + 0.62 * (limit - r)
         circles[idx] = (x, y, target)
 
 
@@ -211,6 +221,8 @@ def _greedy_insert_seed(n: int) -> List[Tuple[float, float, float]]:
     circles: List[Tuple[float, float, float]] = []
 
     for _ in range(n):
+        if circles:
+            circles = [(x, y, r * 0.992) for x, y, r in circles]
         best_point: Tuple[float, float] | None = None
         best_radius = -1.0
         for x, y in candidates:
@@ -218,10 +230,13 @@ def _greedy_insert_seed(n: int) -> List[Tuple[float, float, float]]:
             if r > best_radius:
                 best_radius = r
                 best_point = (x, y)
-        if best_point is None or best_radius <= 0:
+        if best_point is None or best_radius <= EPS:
             break
-        circles.append((best_point[0], best_point[1], best_radius))
-        _inflate_existing(circles)
+        circles.append((best_point[0], best_point[1], max(best_radius, EPS)))
+    if circles:
+        for _ in range(3):
+            _inflate_existing(circles)
+            circles = _deflate_to_valid(circles, attempts=2)
 
     return circles
 
@@ -316,7 +331,7 @@ def _deflate_to_valid(
         if factor <= 0:
             factor = 0.9
 
-        buffer = 0.998
+        buffer = 0.999
         current = [(x, y, r * factor * buffer) for x, y, r in current]
 
     if not _valid(current):
@@ -377,7 +392,7 @@ def _micro_shake(
 
 def _local_coord_ascent(
     circles: Sequence[Tuple[float, float, float]],
-    steps: Sequence[float] = (0.011, 0.007, 0.004),
+    steps: Sequence[float] = (0.015, 0.0095, 0.006, 0.0035),
 ) -> List[Tuple[float, float, float]]:
     """
     Coordinate ascent: move each circle along small offsets if it can grow.
@@ -385,7 +400,8 @@ def _local_coord_ascent(
     current = list(circles)
     n = len(current)
     for step in steps:
-        for idx in range(n):
+        order = sorted(range(n), key=lambda i: current[i][2])
+        for idx in order:
             x, y, r = current[idx]
             best_x, best_y, best_r = x, y, r
             offsets = [
@@ -395,6 +411,8 @@ def _local_coord_ascent(
                 (0.0, -step),
                 (step * 0.7, step * 0.7),
                 (-step * 0.7, -step * 0.7),
+                (step * 0.7, -step * 0.7),
+                (-step * 0.7, step * 0.7),
             ]
             others = current[:idx] + current[idx + 1 :]
             for dx, dy in offsets:
@@ -410,8 +428,8 @@ def _local_coord_ascent(
 
 def _polish_candidate(
     circles: Sequence[Tuple[float, float, float]],
-    rounds: int = 3,
-    scale_buffer: float = 0.999,
+    rounds: int = 4,
+    scale_buffer: float = 0.9993,
 ) -> List[Tuple[float, float, float]]:
     """
     Apply a short scale/relax cycle to squeeze extra radius while staying valid.
@@ -423,24 +441,37 @@ def _polish_candidate(
     best = current
     best_sum = _sum_radii(best)
 
-    for _ in range(rounds):
+    for cycle in range(rounds):
         scaled = _uniform_scale_to_limit(best, buffer=scale_buffer)
-        if _valid(scaled) and _sum_radii(scaled) > best_sum:
+        if _valid(scaled) and _sum_radii(scaled) >= best_sum:
             best = scaled
             best_sum = _sum_radii(best)
 
         _inflate_existing(best)
         best = _deflate_to_valid(best, attempts=3)
+        best_sum = _sum_radii(best)
+
+        boosted = _uniform_scale_to_limit(best, buffer=scale_buffer + 0.00035)
+        if _valid(boosted) and _sum_radii(boosted) >= best_sum:
+            best = boosted
+            best_sum = _sum_radii(best)
+
         adjusted = _local_coord_ascent(best)
         if _valid(adjusted) and _sum_radii(adjusted) >= best_sum:
             best = adjusted
             best_sum = _sum_radii(best)
-        shaken = _micro_shake(best, amplitude=0.00065)
+
+        shaken = _micro_shake(best, amplitude=0.00075 - cycle * 0.00008)
         if _valid(shaken):
             best = shaken
             best_sum = _sum_radii(best)
         else:
             best = _deflate_to_valid(best, attempts=2)
+            best_sum = _sum_radii(best)
+
+        _inflate_existing(best)
+        best = _deflate_to_valid(best, attempts=2)
+        best_sum = _sum_radii(best)
 
     if not _valid(best):
         best = _deflate_to_valid(best, attempts=4)
@@ -449,8 +480,8 @@ def _polish_candidate(
 
 def _relax_layout(
     centers: Sequence[Tuple[float, float]],
-    iterations: int = 26,
-    jitter: float = 0.0018,
+    iterations: int = 30,
+    jitter: float = 0.0019,
 ) -> List[Tuple[float, float, float]]:
     """
     Deterministic push-and-inflate loop to enlarge radii while resolving overlaps.
@@ -479,8 +510,8 @@ def _relax_layout(
                 if dist < target:
                     overlap = target - dist
                     scale = overlap / dist
-                    fx_i = dx * scale * 0.35
-                    fy_i = dy * scale * 0.35
+                    fx_i = dx * scale * 0.42
+                    fy_i = dy * scale * 0.42
                     fx[i] += fx_i
                     fy[i] += fy_i
                     fx[j] -= fx_i
@@ -494,15 +525,20 @@ def _relax_layout(
             bottom_gap = (yi - ri) - EPS
             top_gap = (1.0 - (yi + ri)) - EPS
             if left_gap < 0:
-                fx[i] += -left_gap * 0.6
+                fx[i] += -left_gap * 0.68
             if right_gap < 0:
-                fx[i] -= -right_gap * 0.6
+                fx[i] -= -right_gap * 0.68
             if bottom_gap < 0:
-                fy[i] += -bottom_gap * 0.6
+                fy[i] += -bottom_gap * 0.68
             if top_gap < 0:
-                fy[i] -= -top_gap * 0.6
+                fy[i] -= -top_gap * 0.68
 
-        max_step = 0.0046 if step < int(iterations * 0.45) else 0.0031
+        if step < int(iterations * 0.4):
+            max_step = 0.0052
+        elif step < int(iterations * 0.75):
+            max_step = 0.0038
+        else:
+            max_step = 0.0026
         for i in range(n):
             px, py = positions[i]
             move_x = max(-max_step, min(max_step, fx[i]))
@@ -522,24 +558,121 @@ def _relax_layout(
             )
             current = radii[i]
             if limit > current:
-                grown = current + 0.84 * (limit - current)
+                grown = current + 0.9 * (limit - current)
                 updated_radii.append(grown)
             else:
                 reduced_target = max(limit, EPS)
-                shrunk = current - 0.26 * (current - reduced_target)
+                shrunk = current - 0.2 * (current - reduced_target)
                 updated_radii.append(max(shrunk, EPS))
 
         radii = updated_radii
 
     circles = [(positions[i][0], positions[i][1], radii[i]) for i in range(n)]
     circles = _deflate_to_valid(circles)
+    circles = _uniform_scale_to_limit(circles, buffer=0.9994)
+    circles = _deflate_to_valid(circles, attempts=3)
+    for _ in range(2):
+        _inflate_existing(circles)
+        circles = _deflate_to_valid(circles, attempts=2)
+    circles = _micro_shake(circles, amplitude=0.00072)
+    circles = _deflate_to_valid(circles, attempts=3)
     circles = _uniform_scale_to_limit(circles, buffer=0.999)
     circles = _deflate_to_valid(circles, attempts=2)
-    _inflate_existing(circles)
-    circles = _deflate_to_valid(circles, attempts=2)
-    circles = _micro_shake(circles, amplitude=0.0006)
-    circles = _deflate_to_valid(circles, attempts=2)
     return circles
+
+
+def _progressive_expand_layout(
+    n: int,
+    steps: int | None = None,
+    grow: float = 1.004,
+    push_passes: int = 6,
+    step_limit: float = 0.003,
+) -> List[Tuple[float, float, float]]:
+    """
+    Progressive inflate-and-push routine: start from a compact grid, grow radii
+    slightly every step, resolve overlaps by small deterministic pushes, and
+    re-fit radii to their local limits. Tuned for n up to a few dozen; remains
+    O(n^2) with fixed iteration counts.
+    """
+    if n <= 0:
+        return []
+
+    rows = max(3, int(round(math.sqrt(n))))
+    cols = max(3, math.ceil(n / rows))
+    step_x = 1.0 / (cols + 1)
+    step_y = 1.0 / (rows + 1)
+    centres = [
+        ((c + 1) * step_x, (r + 1) * step_y) for r in range(rows) for c in range(cols)
+    ][:n]
+
+    initial_r = min(step_x, step_y) * 0.14
+    circles = [[x, y, max(initial_r, EPS)] for x, y in centres]
+    total_steps = steps if steps is not None else max(220, min(520, int(16 * n)))
+
+    for _ in range(total_steps):
+        for circle in circles:
+            circle[2] *= grow
+
+        for _ in range(push_passes):
+            fx = [0.0] * n
+            fy = [0.0] * n
+
+            for i in range(n):
+                xi, yi, ri = circles[i]
+                for j in range(i + 1, n):
+                    xj, yj, rj = circles[j]
+                    dx = xi - xj
+                    dy = yi - yj
+                    dist = math.hypot(dx, dy) + 1e-9
+                    target = ri + rj + EPS
+                    if dist < target:
+                        overlap = target - dist
+                        scale = overlap / dist * 0.35
+                        fx[i] += dx * scale
+                        fy[i] += dy * scale
+                        fx[j] -= dx * scale
+                        fy[j] -= dy * scale
+
+            for i, (x, y, r) in enumerate(circles):
+                left_gap = x - r - EPS
+                right_gap = 1.0 - (x + r) - EPS
+                bottom_gap = y - r - EPS
+                top_gap = 1.0 - (y + r) - EPS
+                if left_gap < 0:
+                    fx[i] += -left_gap * 0.5
+                if right_gap < 0:
+                    fx[i] -= -right_gap * 0.5
+                if bottom_gap < 0:
+                    fy[i] += -bottom_gap * 0.5
+                if top_gap < 0:
+                    fy[i] -= -top_gap * 0.5
+
+                move_x = max(-step_limit, min(step_limit, fx[i]))
+                move_y = max(-step_limit, min(step_limit, fy[i]))
+                nx = min(max(x + move_x, r + EPS), 1.0 - r - EPS)
+                ny = min(max(y + move_y, r + EPS), 1.0 - r - EPS)
+                circles[i] = [nx, ny, r]
+
+        updated: List[List[float]] = []
+        for i in range(n):
+            x, y, r = circles[i]
+            limit = min(x, 1.0 - x, y, 1.0 - y)
+            for ox, oy, or_ in circles[:i]:
+                limit = min(limit, math.hypot(x - ox, y - oy) - or_)
+            for ox, oy, or_ in circles[i + 1 :]:
+                limit = min(limit, math.hypot(x - ox, y - oy) - or_)
+            limit -= EPS
+            if limit > r:
+                r = r + 0.7 * (limit - r)
+            else:
+                r = r - 0.3 * (r - max(limit, EPS))
+            updated.append([x, y, max(r, EPS)])
+
+        circles = updated
+
+    result = [(x, y, r) for x, y, r in circles]
+    result = _deflate_to_valid(result, attempts=10)
+    return result
 
 
 def _baseline_diagonal(n: int) -> List[Tuple[float, float, float]]:
@@ -567,52 +700,64 @@ def pack_circles(n: int = 26) -> Iterable[Tuple[float, float, float]]:
         return [(0.5, 0.5, 0.5)]
 
     candidates: List[List[Tuple[float, float, float]]] = []
+    signatures: set[Tuple[Tuple[float, float, float], ...]] = set()
 
     def _push_candidate(circles: Sequence[Tuple[float, float, float]]) -> None:
         if len(circles) != n:
             return
         polished = _polish_candidate(circles)
         if polished and len(polished) == n and _valid(polished):
+            sig = _signature(polished)
+            if sig in signatures:
+                return
+            signatures.add(sig)
             candidates.append(polished)
+
+    def _relax_and_push(
+        centres: Sequence[Tuple[float, float]],
+        iterations: int,
+        jitter: float,
+    ) -> None:
+        if len(centres) != n:
+            return
+        relaxed = _relax_layout(centres, iterations=iterations, jitter=jitter)
+        _push_candidate(relaxed)
+
+    progressive = _progressive_expand_layout(n)
+    if len(progressive) == n and _valid(progressive):
+        _push_candidate(progressive)
 
     hex_centres = _hex_centers(n)
     if len(hex_centres) == n:
-        relaxed_hex = _relax_layout(hex_centres, iterations=28, jitter=0.0016)
-        _push_candidate(relaxed_hex)
-
-        wider_hex = _affine_centers(hex_centres, scale_x=1.045, scale_y=1.01)
-        _push_candidate(_relax_layout(wider_hex, iterations=26, jitter=0.0018))
-
-        taller_hex = _affine_centers(hex_centres, scale_x=1.02, scale_y=1.06)
-        _push_candidate(_relax_layout(taller_hex, iterations=24, jitter=0.0015))
+        hex_variants = [
+            (_affine_centers(hex_centres, scale_x=1.06, scale_y=1.02), 26, 0.00178),
+            (_affine_centers(hex_centres, scale_x=1.02, scale_y=1.08), 24, 0.00158),
+            (
+                _affine_centers(
+                    hex_centres, scale_x=0.985, scale_y=1.09, translate_x=0.007, translate_y=-0.007
+                ),
+                22,
+                0.00142,
+            ),
+        ]
+        for centres, iterations, jitter in hex_variants:
+            _relax_and_push(centres, iterations=iterations, jitter=jitter)
 
     grid_seed = _grid_jitter_seed(n)
     grid_centres = [(x, y) for x, y, _ in grid_seed]
     if len(grid_centres) == n:
-        relaxed_grid = _relax_layout(grid_centres, iterations=26, jitter=0.0017)
-        _push_candidate(relaxed_grid)
-
-        stretched_grid = _affine_centers(grid_centres, scale_x=1.05, scale_y=1.02)
-        _push_candidate(_relax_layout(stretched_grid, iterations=22, jitter=0.0014))
-
-    dense_grid = _candidate_points_grid()
-    if len(dense_grid) >= n:
-        centred = dense_grid[:n]
-        _push_candidate(_relax_layout(centred, iterations=20, jitter=0.0014))
+        grid_variants = [
+            (grid_centres, 22, 0.00152),
+            (_affine_centers(grid_centres, scale_x=1.05, scale_y=1.02), 20, 0.00142),
+        ]
+        for centres, iterations, jitter in grid_variants:
+            _relax_and_push(centres, iterations=iterations, jitter=jitter)
 
     hex_seed = _hex_seed(n)
     if len(hex_seed) == n:
         _push_candidate(hex_seed)
-
-    greedy_seed = _greedy_insert_seed(n)
-    if len(greedy_seed) == n and _valid(greedy_seed):
-        _push_candidate(greedy_seed)
-        greedy_centres = [(x, y) for x, y, _ in greedy_seed]
-        _push_candidate(_relax_layout(greedy_centres, iterations=18, jitter=0.0013))
-
-    refined = _refine_equal_radius([(x, y) for x, y, _ in grid_seed])
-    if len(refined) == n:
-        _push_candidate(refined)
+        hex_seed_centres = [(x, y) for x, y, _ in hex_seed]
+        _relax_and_push(hex_seed_centres, iterations=20, jitter=0.0013)
 
     if not candidates:
         return _baseline_diagonal(n)
